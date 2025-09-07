@@ -1,0 +1,104 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <title>Horticulture Live Map</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+  <style>
+    html,body,#map { height:100%; margin:0; padding:0; }
+    #topbar { position:absolute; left:10px; top:10px; z-index:1000;
+              background:white; padding:6px; border-radius:4px;
+              box-shadow:0 2px 6px rgba(0,0,0,0.2); }
+    #refresh {padding:6px 10px;}
+  </style>
+</head>
+<body>
+  <div id="topbar">
+    <button id="refresh">Refresh Data</button>
+    <span id="statusText"></span>
+  </div>
+  <div id="map"></div>
+
+  <!-- Leaflet -->
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+  <!-- PapaParse for CSV -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.3.2/papaparse.min.js"></script>
+
+  <script>
+  // ---- CONFIG ----
+  const GEOJSON_URL = 'horticulture_area01.geojson'; // your polygons file
+  const SHEET_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vRu5rX-_vr2hc9xLGhITbjwdPq_Jq-ijFRWE-vqmcXkpiTNCmaOr3Mg6xCad211bnrqgIvvNmenU2pQ/pub?gid=0&single=true&output=csv';
+  // ----------------
+
+  const map = L.map('map').setView([0,0], 2);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 22,
+    attribution: '© OpenStreetMap contributors'
+  }).addTo(map);
+
+  function getColor(status){
+    if(!status) return '#6c757d';
+    const s = status.toString().trim().toLowerCase();
+    if(s === 'cut') return '#28a745';      // Green
+    if(s === 'pending') return '#ffc107';  // Yellow
+    if(s === 'overdue') return '#dc3545';  // Red
+    return '#6c757d'; // Gray default
+  }
+
+  let geoLayer = null;
+  let statusById = {};
+
+  async function loadData(){
+    document.getElementById('statusText').textContent = ' Loading...';
+    statusById = {};
+
+    // Load Google Sheet CSV
+    await new Promise((resolve) => {
+      Papa.parse(SHEET_CSV_URL, {
+        download: true, header: true, skipEmptyLines: true,
+        complete: function(results){
+          results.data.forEach(row=>{
+            const id = (row.Area_ID || row.area_id || '').toString().trim();
+            const st = (row.Status || row.status || '').toString().trim();
+            if(id) statusById[id] = st;
+          });
+          resolve();
+        }
+      });
+    });
+
+    // Load polygons
+    const res = await fetch(GEOJSON_URL);
+    if(!res.ok){
+      document.getElementById('statusText').textContent = ' Failed to load polygons';
+      return;
+    }
+    const geojson = await res.json();
+
+    if(geoLayer) map.removeLayer(geoLayer);
+    geoLayer = L.geoJSON(geojson, {
+      style: f => {
+        const id = (f.properties.area_id || f.properties.Area_ID || '').toString().trim();
+        const st = statusById[id] || '';
+        return { color:'#333', weight:1, fillColor: getColor(st), fillOpacity:0.6 };
+      },
+      onEachFeature: (f, layer) => {
+        const id = (f.properties.area_id || f.properties.Area_ID || '').toString().trim();
+        const nm = f.properties.name || id;
+        const st = statusById[id] || 'Unknown';
+        layer.bindPopup(`<strong>${nm}</strong><br>ID: ${id}<br>Status: ${st}`);
+      }
+    }).addTo(map);
+
+    try { map.fitBounds(geoLayer.getBounds(), {padding:[10,10]}); } 
+    catch(e) { map.setView([0,0],2); }
+
+    document.getElementById('statusText').textContent = ' Data loaded';
+  }
+
+  document.getElementById('refresh').addEventListener('click', loadData);
+  loadData();
+  </script>
+</body>
+</html>
